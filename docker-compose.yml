@@ -1,0 +1,28 @@
+name: cryptobot
+
+services:
+  freqtrade:
+    image: freqtradeorg/freqtrade:2026.10
+    container_name: cryptobot
+    restart: unless-stopped
+    working_dir: /freqtrade
+    environment:
+      CRYPTOBOT_CONFIG: /freqtrade/config/config.json
+      PYTHONPATH: /freqtrade
+      TZ: UTC
+    volumes:
+      - ./user_data:/freqtrade/user_data
+      - ./config:/freqtrade/config:ro
+      - ./core:/freqtrade/core:ro
+      - ./risk:/freqtrade/risk:ro
+      - ./analytics:/freqtrade/analytics:ro
+      - ./storage:/freqtrade/storage:ro
+      - ./scripts:/freqtrade/scripts:ro
+    command: >
+      trade
+      --config /freqtrade/config/config.json
+      --strategy TrendFollowingStrategy
+      --userdir /freqtrade/user_data
+      --dry-run
+      --logfile /freqtrade/user_data/logs/freqtrade.log
+    stop_grace_period: 30s

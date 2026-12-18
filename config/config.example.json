@@ -1,0 +1,143 @@
+{
+  "$schema": "https://schema.freqtrade.io/schema.json",
+  "max_open_trades": 1,
+  "stake_currency": "USDT",
+  "stake_amount": "unlimited",
+  "tradable_balance_ratio": 1.0,
+  "fiat_display_currency": "USD",
+  "timeframe": "1h",
+  "dry_run": true,
+  "dry_run_wallet": 100,
+  "cancel_open_orders_on_exit": true,
+  "trading_mode": "spot",
+  "margin_mode": "",
+  "stoploss": -0.025,
+  "minimal_roi": {},
+  "use_exit_signal": true,
+  "exit_profit_only": false,
+  "ignore_roi_if_entry_signal": false,
+  "process_only_new_candles": true,
+  "unfilledtimeout": {
+    "entry": 10,
+    "exit": 10,
+    "exit_timeout_count": 0,
+    "unit": "minutes"
+  },
+  "entry_pricing": {
+    "price_side": "same",
+    "use_order_book": true,
+    "order_book_top": 1,
+    "price_last_balance": 0,
+    "check_depth_of_market": {
+      "enabled": false,
+      "bids_to_ask_delta": 1
+    }
+  },
+  "exit_pricing": {
+    "price_side": "same",
+    "use_order_book": true,
+    "order_book_top": 1
+  },
+  "order_types": {
+    "entry": "limit",
+    "exit": "limit",
+    "emergency_exit": "market",
+    "force_exit": "market",
+    "force_entry": "market",
+    "stoploss": "market",
+    "stoploss_on_exchange": false
+  },
+  "exchange": {
+    "name": "binance",
+    "api_key": "",
+    "secret": "",
+    "ccxt_config": {},
+    "ccxt_async_config": {},
+    "pair_whitelist": [
+      "BTC/USDT",
+      "ETH/USDT"
+    ],
+    "pair_blacklist": []
+  },
+  "pairlists": [
+    {
+      "method": "StaticPairList"
+    }
+  ],
+  "bot_name": "cryptobot",
+  "initial_state": "running",
+  "force_entry_enable": false,
+  "internals": {
+    "process_throttle_secs": 5
+  },
+  "dataformat_ohlcv": "feather",
+  "dataformat_trades": "feather",
+  "db_url": "sqlite:///user_data/tradesv3.dryrun.sqlite",
+  "strategy": "TrendFollowingStrategy",
+  "cryptobot": {
+    "pairs": [
+      "BTC/USDT",
+      "ETH/USDT"
+    ],
+    "audit_db_path": "user_data/cryptobot_audit.sqlite",
+    "strategy": {
+      "timeframe": "1h",
+      "informative_timeframe": "4h",
+      "ema_fast": 20,
+      "ema_slow": 50,
+      "ema_trend": 200,
+      "rsi_period": 14,
+      "atr_period": 14,
+      "volume_ma_period": 20,
+      "volume_multiplier": 1.0,
+      "rsi_entry_min": 50.0,
+      "rsi_entry_max": 68.0,
+      "max_extension_atr": 2.0,
+      "exit_below_ema50_candles": 20,
+      "require_price_above_ema50_4h": true,
+      "require_ema20_above_ema50": true,
+      "take_profit_r": 2.0,
+      "trailing_atr_mult": 1.5,
+      "trailing_activation_r": 1.5,
+      "startup_candle_count": 1000
+    },
+    "risk": {
+      "initial_capital": 100.0,
+      "risk_per_trade": 0.0075,
+      "max_open_trades": 1,
+      "max_daily_loss_pct": 0.015,
+      "stop_loss_pct": 0.025,
+      "max_position_pct": 1.0,
+      "max_consecutive_losses": 3,
+      "cooldown_after_losses_hours": 12,
+      "min_stake_quote": 5.0,
+      "fee_rate": 0.001
+    },
+    "regime": {
+      "enabled": true,
+      "session_filter_enabled": true,
+      "context_filter_enabled": true,
+      "session_start_hour_utc": 12,
+      "session_end_hour_utc": 20,
+      "avoid_weekends": true,
+      "liquidity_ma_period": 168,
+      "min_liquidity_ratio": 0.6,
+      "volatility_ma_period": 168,
+      "max_volatility_ratio": 2.0,
+      "adx_period": 14,
+      "min_adx": 20.0
+    },
+    "notifications": {
+      "enabled": true,
+      "console": true,
+      "jsonl_path": "user_data/notifications.jsonl",
+      "telegram_enabled": false,
+      "telegram_token_env": "CRYPTOBOT_TELEGRAM_TOKEN",
+      "telegram_chat_id_env": "CRYPTOBOT_TELEGRAM_CHAT_ID",
+      "webhook_url_env": "CRYPTOBOT_WEBHOOK_URL",
+      "min_severity": "info",
+      "dedup_seconds": 300,
+      "heartbeat_hours": 24.0
+    }
+  }
+}

@@ -1,0 +1,35 @@
+# Entorno local
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Configuración local (nunca se versiona)
+config/config.json
+.env
+user_data/secrets.env
+
+# Datos y resultados generados
+user_data/data/*
+!user_data/data/.gitkeep
+user_data/backtest_results/*
+!user_data/backtest_results/.gitkeep
+user_data/logs/*
+!user_data/logs/.gitkeep
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+
+# Salidas temporales de diagnóstico
+showconfig.out
+liststrat.out
+
+# Artefactos de ejecución y respaldos locales
+*.sqlite-shm
+*.sqlite-wal
+config/*.bak
+user_data/notifications.jsonl
+user_data/_compare/
