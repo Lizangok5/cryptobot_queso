@@ -158,6 +158,7 @@ cryptobot_queso/
 │   ├── indicators.py
 │   ├── market_analysis.py
 │   ├── market_regime.py
+│   ├── timezones.py
 │   ├── signal_analysis.py
 │   └── advisor.py
 ├── risk/
@@ -213,6 +214,7 @@ cryptobot_queso/
     ├── test_risk.py
     ├── test_settings.py
     ├── test_strategy.py
+    ├── test_timezones.py
     ├── test_performance.py
     ├── test_storage.py
     ├── test_ui_activity.py
@@ -267,9 +269,14 @@ Constantes duras destacadas:
   (`add_market_conditions`) y snapshot puntual (`market_snapshot`). Define
   `MarketConditionParams` y `params_from_settings`. Incluye la lógica de
   extensión, impulso, volumen y filtros de régimen, con `min_adx` y `max_adx`.
-- **`market_regime.py`**: reloj de mercado: ventanas horarias UTC, exclusión de
-  fines de semana, etiquetas de actividad y decisiones de sesión
-  (`session_decision`, `next_session_start`).
+- **`market_regime.py`**: reloj de mercado: ventanas horarias en la zona
+  configurada (`UTC`, `local` o IANA), exclusión de fines de semana, etiquetas
+  de actividad y decisiones de sesión (`session_decision`,
+  `next_session_start`). La actividad se siguen puntuando por hora UTC.
+- **`timezones.py`**: validación y resolución de zonas horarias
+  (`normalize_timezone_name`, `resolve_timezone`, `describe_timezone`) y
+  formato de desfases. `local` consulta la zona del equipo; para backtests con
+  horario de verano se recomienda un nombre IANA.
 - **`signal_analysis.py`**: construye las series booleanas de entrada/salida y
   etiquetas (`build_entry_signal`, `build_exit_signal`, `build_entry_tags`,
   `build_exit_tags`) y expone `last_signal`.
@@ -494,9 +501,13 @@ sección `cryptobot`:
 
 Valores por defecto relevantes: `initial_capital=100`, `risk_per_trade=0.0075`,
 `max_open_trades=1`, `max_daily_loss_pct=0.015`, `stop_loss_pct=0.025`,
-`fee_rate=0.001`, `min_stake_quote=5`, sesión `12–20 UTC` de lunes a viernes,
-`min_adx=10`, `max_adx=25`, `trailing_atr_mult=0.75`,
-`trailing_activation_r=1.5`, `take_profit_r=2.0`.
+`fee_rate=0.001`, `min_stake_quote=5`, `timezone="UTC"` y sesión
+`12–20` de lunes a viernes en esa zona, `min_adx=10`, `max_adx=25`,
+`trailing_atr_mult=0.75`, `trailing_activation_r=1.5`, `take_profit_r=2.0`.
+`timezone` admite `UTC`, `local` (zona del equipo) o un nombre IANA, y los
+horarios `session_start_hour_utc`/`session_end_hour_utc` se interpretan en esa
+zona. La configuración local de este equipo usa `local` con `09–17`, equivalente
+a `12–20 UTC` en Argentina.
 
 ### 6.2 Campos derivados al guardar desde el panel
 
@@ -543,9 +554,9 @@ Se cumplen simultáneamente:
 - `RSI14` entre `50` y `68`;
 - volumen de la vela por encima de su media de 20 y distinto de cero;
 - `close <= EMA20 + 2 * ATR14`;
-- régimen activo: sesión `12–20 UTC`, sin fin de semana, liquidez
-  `>= 0.6` veces su media, volatilidad `<= 2.0` veces su media y
-  `10 <= ADX14 <= 25`.
+- régimen activo: sesión configurada en la zona horaria elegida (por defecto
+  `12–20 UTC`), sin fin de semana, liquidez `>= 0.6` veces su media,
+  volatilidad `<= 2.0` veces su media y `10 <= ADX14 <= 25`.
 
 ### 7.3 Salida
 

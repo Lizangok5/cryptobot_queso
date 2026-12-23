@@ -37,6 +37,13 @@ def test_view_exposes_editable_sections(editor: ConfigEditor) -> None:
     assert all(item["ok"] for item in view["safety"])
 
 
+def test_invalid_timezone_is_rejected(editor: ConfigEditor, payload: dict) -> None:
+    payload = copy.deepcopy(payload)
+    payload["sections"]["regime"]["timezone"] = "No/Existe"
+    with pytest.raises(ConfigEditError, match="timezone"):
+        editor.save(payload, write=False)
+
+
 def test_save_roundtrip_updates_derived_fields(editor: ConfigEditor, payload: dict) -> None:
     payload = copy.deepcopy(payload)
     payload["sections"]["risk"]["stop_loss_pct"] = 0.03

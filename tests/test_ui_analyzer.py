@@ -61,6 +61,9 @@ def test_analyze_offline_payload(ohlcv_frame, settings, tmp_path) -> None:
     )
     payload = analysis.to_dict()
     assert payload["session"]["tradeable"] in {True, False}
+    assert payload["session"]["timezone"] == "UTC"
+    assert payload["session"]["hour_local"] == payload["session"]["hour_utc"]
+    assert payload["session"]["timezone_label"] == "UTC"
     assert payload["decision"]["action"] in {
         "operar",
         "esperar",

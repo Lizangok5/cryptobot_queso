@@ -104,6 +104,33 @@ def test_max_adx_must_be_greater_than_min_adx(example_config: dict) -> None:
         BotSettings.from_config(example_config)
 
 
+def test_example_config_keeps_utc_session_default() -> None:
+    settings = load_settings(EXAMPLE_CONFIG_PATH)
+    assert settings.regime.timezone == "UTC"
+
+
+@pytest.mark.parametrize(
+    "timezone",
+    ["UTC", "local", "America/Argentina/Buenos_Aires", "Europe/Madrid"],
+)
+def test_config_accepts_timezone_names(example_config: dict, timezone: str) -> None:
+    example_config["cryptobot"]["regime"]["timezone"] = timezone
+    settings = BotSettings.from_config(example_config)
+    assert settings.regime.timezone == timezone
+
+
+def test_invalid_timezone_is_rejected(example_config: dict) -> None:
+    example_config["cryptobot"]["regime"]["timezone"] = "Marte/Olympus"
+    with pytest.raises(ConfigurationError, match="timezone"):
+        BotSettings.from_config(example_config)
+
+
+def test_non_text_timezone_is_rejected(example_config: dict) -> None:
+    example_config["cryptobot"]["regime"]["timezone"] = 3
+    with pytest.raises(ConfigurationError, match="timezone"):
+        BotSettings.from_config(example_config)
+
+
 def test_max_adx_outside_range_is_rejected(example_config: dict) -> None:
     example_config["cryptobot"]["regime"]["max_adx"] = 120.0
     with pytest.raises(ConfigurationError, match="max_adx"):

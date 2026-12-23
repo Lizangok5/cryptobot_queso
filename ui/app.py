@@ -23,6 +23,7 @@ from config.settings import (
     resolve_config_path,
     safety_report,
 )
+from core.timezones import describe_timezone
 from ui import __version__
 from ui.activity import (
     append_ui_event,
@@ -287,6 +288,8 @@ class AppState:
                     "take_profit_r": settings.strategy.take_profit_r,
                     "session_start_hour_utc": settings.regime.session_start_hour_utc,
                     "session_end_hour_utc": settings.regime.session_end_hour_utc,
+                    "timezone": settings.regime.timezone,
+                    "timezone_label": describe_timezone(settings.regime.timezone),
                     "avoid_weekends": settings.regime.avoid_weekends,
                 },
                 "safety": [

@@ -254,6 +254,7 @@ class TrendFollowingStrategy(IStrategy):
             start_hour=SETTINGS.regime.session_start_hour_utc,
             end_hour=SETTINGS.regime.session_end_hour_utc,
             avoid_weekends=SETTINGS.regime.avoid_weekends,
+            timezone=SETTINGS.regime.timezone,
         )
 
     def _notify(

@@ -39,6 +39,7 @@ from config.settings import (  # noqa: E402
 from core.advisor import recommendation_to_dict  # noqa: E402
 from core.market_analysis import MarketAnalysisError  # noqa: E402
 from core.market_regime import as_utc  # noqa: E402
+from core.timezones import resolve_timezone  # noqa: E402
 from notifications.notifier import Notifier  # noqa: E402
 
 ACTION_LABELS = {
@@ -69,16 +70,24 @@ def _print_report(settings: BotSettings, analysis: MarketAnalysis) -> None:
     session = analysis.session
     recommendation = analysis.recommendation
     risk = analysis.risk
+    tz = resolve_timezone(session.timezone)
+    local_now = analysis.now.astimezone(tz)
+    zone_label = session.timezone_label
 
     print("CryptoBot — asesor de mercado")
     print("=" * 64)
-    print(
-        f"Ahora:            {analysis.now:%Y-%m-%d %H:%M} UTC "
-        f"({session.weekday_name})"
-    )
+    if session.timezone == "UTC":
+        now_text = f"{analysis.now:%Y-%m-%d %H:%M} UTC"
+    else:
+        now_text = (
+            f"{local_now:%Y-%m-%d %H:%M} {zone_label} "
+            f"({analysis.now:%Y-%m-%d %H:%M} UTC)"
+        )
+    print(f"Ahora:            {now_text} ({session.weekday_name})")
+    zone_short = "UTC" if session.timezone == "UTC" else zone_label
     print(
         f"Ventana:          {settings.regime.session_start_hour_utc:02d}:00-"
-        f"{settings.regime.session_end_hour_utc:02d}:00 UTC · "
+        f"{settings.regime.session_end_hour_utc:02d}:00 {zone_short} · "
         f"actividad {session.activity_score:.2f} ({session.activity_label})"
     )
     print(
@@ -86,7 +95,15 @@ def _print_report(settings: BotSettings, analysis: MarketAnalysis) -> None:
         f"({session.reason})"
     )
     if session.next_open is not None:
-        print(f"Próxima ventana:  {session.next_open:%Y-%m-%d %H:%M} UTC")
+        if session.timezone == "UTC":
+            next_text = f"{session.next_open:%Y-%m-%d %H:%M} UTC"
+        else:
+            next_local = session.next_open.astimezone(tz)
+            next_text = (
+                f"{next_local:%Y-%m-%d %H:%M} {zone_label} "
+                f"({session.next_open:%Y-%m-%d %H:%M} UTC)"
+            )
+        print(f"Próxima ventana:  {next_text}")
 
     print()
     print("Contexto por par:")
@@ -108,10 +125,15 @@ def _print_report(settings: BotSettings, analysis: MarketAnalysis) -> None:
     for reason in recommendation.reasons:
         print(f"  - {reason}")
     if recommendation.next_window is not None:
-        print(
-            f"  Próxima revisión útil: "
-            f"{recommendation.next_window:%Y-%m-%d %H:%M} UTC"
-        )
+        if session.timezone == "UTC":
+            next_text = f"{recommendation.next_window:%Y-%m-%d %H:%M} UTC"
+        else:
+            next_local = recommendation.next_window.astimezone(tz)
+            next_text = (
+                f"{next_local:%Y-%m-%d %H:%M} {zone_label} "
+                f"({recommendation.next_window:%Y-%m-%d %H:%M} UTC)"
+            )
+        print(f"  Próxima revisión útil: {next_text}")
     print("=" * 64)
 
 

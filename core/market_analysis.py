@@ -17,6 +17,8 @@ from typing import Any, Final
 
 import pandas as pd
 
+from core.timezones import normalize_timezone_name, resolve_timezone
+
 REQUIRED_INDICATOR_COLUMNS: Final[tuple[str, ...]] = (
     "close",
     "ema20",
@@ -50,6 +52,7 @@ class MarketConditionParams:
     session_filter_enabled: bool = False
     session_start_hour_utc: int = 12
     session_end_hour_utc: int = 20
+    timezone: str = "UTC"
     avoid_weekends: bool = False
     regime_filter_enabled: bool = False
     min_liquidity_ratio: float = 0.6
@@ -78,6 +81,10 @@ class MarketConditionParams:
                 "session_start_hour_utc/end_hour_utc deben cumplir "
                 "0 <= inicio < fin <= 24."
             )
+        try:
+            normalize_timezone_name(self.timezone)
+        except ValueError as exc:
+            raise MarketAnalysisError(f"timezone inválida: {exc}") from exc
         if not (0 <= self.min_liquidity_ratio <= 2):
             raise MarketAnalysisError("min_liquidity_ratio debe estar entre 0 y 2.")
         if not (0.1 <= self.max_volatility_ratio <= 10):
@@ -107,6 +114,7 @@ def params_from_settings(settings: Any) -> MarketConditionParams:
         ),
         session_start_hour_utc=regime.session_start_hour_utc,
         session_end_hour_utc=regime.session_end_hour_utc,
+        timezone=regime.timezone,
         avoid_weekends=regime.avoid_weekends,
         regime_filter_enabled=regime.enabled and regime.context_filter_enabled,
         min_liquidity_ratio=regime.min_liquidity_ratio,
@@ -143,8 +151,8 @@ def add_market_conditions(
     - ``rsi_positive``: RSI dentro de la banda de impulso sano.
     - ``volume_ok``: volumen por encima de su media y distinto de cero.
     - ``not_extended``: el precio no está demasiado lejos de EMA20 en ATRs.
-    - ``session_ok``: hora UTC dentro de la ventana de actividad y, si se
-      configura, día hábil.
+    - ``session_ok``: hora en la zona horaria configurada dentro de la ventana
+      de actividad y, si se configura, día hábil.
     - ``liquidity_ok``: volumen de corto plazo suficiente frente a la media
       larga.
     - ``volatility_ok``: ATR relativo sin un pico anómalo.
@@ -198,6 +206,8 @@ def add_market_conditions(
     result["session_ok"] = True
     if params.session_filter_enabled:
         dates = pd.to_datetime(result["date"], utc=True)
+        if normalize_timezone_name(params.timezone) != "UTC":
+            dates = dates.dt.tz_convert(resolve_timezone(params.timezone))
         in_window = (dates.dt.hour >= params.session_start_hour_utc) & (
             dates.dt.hour < params.session_end_hour_utc
         )

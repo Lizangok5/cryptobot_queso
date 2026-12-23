@@ -83,7 +83,7 @@ const FIELD_ORDER = {
   ],
   regime: [
     'enabled', 'session_filter_enabled', 'context_filter_enabled', 'avoid_weekends',
-    'session_start_hour_utc', 'session_end_hour_utc',
+    'timezone', 'session_start_hour_utc', 'session_end_hour_utc',
     'liquidity_ma_period', 'min_liquidity_ratio',
     'volatility_ma_period', 'max_volatility_ratio',
     'adx_period', 'min_adx', 'max_adx',
@@ -134,8 +134,9 @@ const FIELD_META = {
     session_filter_enabled: { label: 'Filtrar por ventana horaria' },
     context_filter_enabled: { label: 'Filtrar liquidez/volatilidad/ADX' },
     avoid_weekends: { label: 'Evitar fines de semana' },
-    session_start_hour_utc: { label: 'Inicio de ventana (UTC)', min: 0, max: 23 },
-    session_end_hour_utc: { label: 'Fin de ventana (UTC)', min: 1, max: 24 },
+    timezone: { label: 'Zona horaria de la ventana', kind: 'text', help: "'UTC' (por defecto), 'local' (zona del equipo donde corre el bot) o nombre IANA, por ejemplo America/Argentina/Buenos_Aires." },
+    session_start_hour_utc: { label: 'Inicio de ventana (hora local de la zona)', min: 0, max: 23 },
+    session_end_hour_utc: { label: 'Fin de ventana (hora local de la zona)', min: 1, max: 24 },
     liquidity_ma_period: { label: 'Media larga de volumen', min: 1 },
     min_liquidity_ratio: { label: 'Liquidez mínima', step: 0.05, min: 0, max: 2 },
     volatility_ma_period: { label: 'Media larga de volatilidad', min: 1 },
@@ -922,7 +923,8 @@ function renderDecisionCard(analysis) {
         </ul>
       </div>
       <div class="kv" style="margin-top:12px">
-        <div class="kv-row"><span class="k">Actividad horaria</span><span class="v">${fmtNum(session.activity_score, 2)} · ${escapeHtml(session.activity_label || '')}</span></div>
+        <div class="kv-row"><span class="k">Hora de sesión</span><span class="v">${pad2(session.hour_local)}:00 · ${escapeHtml(session.timezone_label || 'UTC')}</span></div>
+        <div class="kv-row"><span class="k">Actividad horaria (UTC)</span><span class="v">${fmtNum(session.activity_score, 2)} · ${escapeHtml(session.activity_label || '')}</span></div>
         <div class="kv-row"><span class="k">Próxima ventana</span><span class="v">${fmtDateTime(session.next_open || decision.next_window)}</span></div>
         <div class="kv-row"><span class="k">Pares listos</span><span class="v">${(decision.ready_pairs || []).length ? escapeHtml(decision.ready_pairs.join(', ')) : '—'}</span></div>
       </div>
@@ -1027,8 +1029,8 @@ function renderMarket(status) {
 
     <div class="grid grid-4">
       ${statCard('Sesión', session.tradeable ? 'ABIERTA' : 'CERRADA', `${session.weekday_name || ''} · ${fmtNum(session.activity_score, 2)} actividad`)}
-      ${statCard('Ventana UTC', `${pad2(status.config.summary.session_start_hour_utc)}:00–${pad2(status.config.summary.session_end_hour_utc)}:00`, 'Fines de semana: ' + (status.config.summary.avoid_weekends ? 'excluidos' : 'incluidos'))}
-      ${statCard('Próxima apertura', fmtTime(session.next_open), 'Ventana de actividad en UTC')}
+      ${statCard('Ventana horaria', `${pad2(status.config.summary.session_start_hour_utc)}:00–${pad2(status.config.summary.session_end_hour_utc)}:00`, `${status.config.summary.timezone_label || status.config.summary.timezone || 'UTC'} · Fines de semana: ${status.config.summary.avoid_weekends ? 'excluidos' : 'incluidos'}`)}
+      ${statCard('Próxima apertura', fmtTime(session.next_open), `Zona ${session.timezone_label || status.config.summary.timezone || 'UTC'}`)}
       ${statCard('Riesgo diario', `${fmtSigned(risk.daily_pnl)} / ${fmtMoney(risk.daily_limit)}`, `USDT · cooldown ${risk.cooldown ? 'activo' : 'inactivo'}`, risk.cooldown ? 'neg' : '')}
     </div>
 

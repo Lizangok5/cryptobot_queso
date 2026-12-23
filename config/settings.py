@@ -19,6 +19,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.timezones import normalize_timezone_name
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "config.json"
 EXAMPLE_CONFIG_PATH = REPO_ROOT / "config" / "config.example.json"
@@ -166,7 +168,9 @@ class RiskSettings:
 class RegimeSettings:
     """Filtros de contexto: sesión de actividad y régimen de mercado.
 
-    La ventana horaria se expresa en UTC y es semiabierta: ``[inicio, fin)``.
+    La ventana horaria es semiabierta ``[inicio, fin)`` y se interpreta en la
+    zona ``timezone``: ``UTC``, ``local`` (zona horaria del sistema donde corre
+    el bot) o un nombre IANA como ``America/Argentina/Buenos_Aires``.
     Los filtros de liquidez, volatilidad y ADX se calculan con medias largas
     para no reaccionar a una sola vela.
     """
@@ -176,6 +180,7 @@ class RegimeSettings:
     context_filter_enabled: bool = True
     session_start_hour_utc: int = 12
     session_end_hour_utc: int = 20
+    timezone: str = "UTC"
     avoid_weekends: bool = True
     liquidity_ma_period: int = 168
     min_liquidity_ratio: float = 0.6
@@ -199,6 +204,10 @@ class RegimeSettings:
                 "regime.session_start_hour_utc/end_hour_utc deben cumplir "
                 "0 <= inicio < fin <= 24."
             )
+        try:
+            normalize_timezone_name(self.timezone)
+        except ValueError as exc:
+            raise ConfigurationError(f"regime.timezone inválida: {exc}") from exc
         for name, value in (
             ("liquidity_ma_period", self.liquidity_ma_period),
             ("volatility_ma_period", self.volatility_ma_period),

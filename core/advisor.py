@@ -213,6 +213,9 @@ def recommendation_to_dict(recommendation: Recommendation) -> dict[str, Any]:
             "reason": recommendation.session.reason,
             "activity_score": recommendation.session.activity_score,
             "hour_utc": recommendation.session.hour_utc,
+            "hour_local": recommendation.session.hour_local,
+            "timezone": recommendation.session.timezone,
+            "timezone_label": recommendation.session.timezone_label,
             "weekday": recommendation.session.weekday,
         },
         "pairs": [

@@ -114,7 +114,7 @@ conexión en tiempo real (`Conectando…`, `En vivo`, `Reconectando…`).
 | **Panel** | Resumen general: estado del bot, decisión actual, riesgo del día, equity, PnL, curva de equity, profit factor, drawdown, mejores/peores operaciones y posiciones abiertas. Si es tu primera vez, muestra una lista de **primeros pasos**. |
 | **Mercado** | Análisis por par (`BTC/USDT`, `ETH/USDT`): si se cumplen las condiciones de entrada, RSI, ADX, liquidez, volatilidad y una pequeña serie de precios. Indica si los datos son en vivo o locales. |
 | **Operaciones** | Posiciones abiertas e historial de las últimas 50 operaciones cerradas. Podés buscar por texto o filtrar por par, y ver la curva de equity simulada. |
-| **Configuración** | Editar estrategia, riesgo, régimen de mercado, pares y notificaciones. Al guardar se validan todos los límites de seguridad y se recalcula lo necesario. También podés descartar cambios y recargar desde disco. |
+| **Configuración** | Editar estrategia, riesgo, régimen de mercado (incluida la zona horaria de la sesión), pares y notificaciones. Al guardar se validan todos los límites de seguridad y se recalcula lo necesario. También podés descartar cambios y recargar desde disco. |
 | **Conexiones** | Cargar opcionalmente el token y chat de Telegram o una URL de webhook, ver pistas enmascaradas y enviar un mensaje de prueba. Los secretos se guardan en `user_data/secrets.env`, nunca en `config.json`. |
 | **Datos y backtest** | Lanzar descarga de datos, backtest, asesor de mercado o verificación del entorno. Muestra el comando ejecutado (con botón para copiar) y la salida en vivo. |
 | **Registro** | Consolas del bot, de las tareas y del propio panel, más la auditoría y las notificaciones. Permite filtrar por texto y ver sólo errores. |
@@ -141,6 +141,26 @@ conexión en tiempo real (`Conectando…`, `En vivo`, `Reconectando…`).
    *Registro* muestra lo que hace el bot y las tareas.
 8. **Detené el bot:** botón **Detener bot** en la cabecera. Después podés cerrar
    el panel con `Ctrl+C`.
+
+### Horarios y zona horaria
+
+En *Configuración → Régimen y sesión* podés elegir la **zona horaria de la
+ventana** (`regime.timezone`):
+
+- `UTC` (valor por defecto del ejemplo): conserva la ventana histórica
+  `12:00–20:00` y los resultados de backtest.
+- `local`: usa la zona horaria del equipo donde se ejecuta el bot.
+- Un nombre IANA, por ejemplo `America/Argentina/Buenos_Aires` o
+  `Europe/Madrid`. Es la opción recomendada si la zona tiene horario de verano
+  o si vas a comparar fechas históricas.
+
+Los campos `session_start_hour_utc` y `session_end_hour_utc` (los nombres se
+conservan por compatibilidad) se interpretan en esa zona. La puntuación de
+actividad de mercado siempre se calcula con la hora UTC, porque la tabla
+histórica se construyó así. La configuración local incluida en este equipo usa
+`local` con `09:00–17:00`, que equivale a `12:00–20:00 UTC` en Argentina
+(`UTC-03:00`). Si tu equipo cambia de horario por horario de verano, preferí un
+nombre IANA para que el backtest y el bot apliquen las mismas reglas.
 
 ### Cosas importantes del panel
 
@@ -216,8 +236,9 @@ algo rompe estos límites, el bot no arranca:
 - `stoploss` debe coincidir con `risk.stop_loss_pct` (configurado: `-2.5%`).
 - `minimal_roi` vacío: el take-profit lo maneja la estrategia.
 - Sin apalancamiento, sin cortos y sin promediar posiciones perdedoras.
-- Filtro de régimen: sesión `12–20 UTC` de lunes a viernes, liquidez y
-  volatilidad razonables, y `ADX14(1h)` entre `10` y `25`.
+- Filtro de régimen: sesión configurable (por defecto `12–20 UTC`; en la
+  configuración local, `09–17` hora local de Argentina), de lunes a viernes,
+  liquidez y volatilidad razonables, y `ADX14(1h)` entre `10` y `25`.
 
 Cómo comprobar que no opera con dinero real:
 
@@ -260,8 +281,9 @@ tendencia alcista:
 - **Entrada 1h:** precio sobre `EMA50(1h)`, `EMA20 > EMA50`, recuperación de
   `EMA20`, RSI entre `50` y `68`, volumen por encima de su media y precio no
   demasiado extendido (`cierre <= EMA20 + 2 * ATR14`).
-- **Régimen:** sólo en la sesión indicada, sin fines de semana, con liquidez y
-  volatilidad dentro de rango y ADX entre `10` y `25`.
+- **Régimen:** sólo en la sesión configurada (zona horaria `UTC`, `local` o
+  IANA), sin fines de semana, con liquidez y volatilidad dentro de rango y ADX
+  entre `10` y `25`.
 - **Salidas:** stop duro `2.5%`, take-profit `2R`, trailing a `1.5R` que sigue
   a `0.75 * ATR14`, salida por deterioro de tendencia y protecciones de
   Freqtrade (`StoplossGuard` y `CooldownPeriod`).

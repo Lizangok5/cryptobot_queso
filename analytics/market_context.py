@@ -116,6 +116,9 @@ class MarketAnalysis:
                 "reason": self.session.reason,
                 "message": self.session.message,
                 "hour_utc": self.session.hour_utc,
+                "hour_local": self.session.hour_local,
+                "timezone": self.session.timezone,
+                "timezone_label": self.session.timezone_label,
                 "weekday": self.session.weekday,
                 "weekday_name": self.session.weekday_name,
                 "is_weekend": self.session.is_weekend,
@@ -325,12 +328,13 @@ def read_risk(
 
 
 def build_session(settings: BotSettings, now: datetime) -> SessionDecision:
-    """Evalúa la ventana de actividad en UTC."""
+    """Evalúa la ventana de actividad en la zona configurada."""
     return session_decision(
         now,
         start_hour=settings.regime.session_start_hour_utc,
         end_hour=settings.regime.session_end_hour_utc,
         avoid_weekends=settings.regime.avoid_weekends,
+        timezone=settings.regime.timezone,
     )
 
 
