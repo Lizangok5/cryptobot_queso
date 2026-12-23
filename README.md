@@ -27,7 +27,7 @@ propia, backtesting con comisiones, auditoría en SQLite y pruebas automatizadas
   análisis de mercado, editar la configuración, probar notificaciones y lanzar
   tareas.
 - Docker Compose de ejemplo (validado como YAML; no ejecutado en este entorno).
-- 147 pruebas con `pytest` y lint con `ruff`.
+- 160 pruebas con `pytest` y lint con `ruff`.
 
 ---
 
@@ -73,7 +73,7 @@ cryptobot_v0.1/
 │   ├── backtest.py
 │   ├── preflight.py
 │   └── status.py
-├── tests/                      # 147 pruebas
+├── tests/                      # 160 pruebas
 ├── docker-compose.yml
 ├── requirements-dev.txt
 ├── pyproject.toml
@@ -154,6 +154,9 @@ Límites duros de la versión 0.1:
 - Pérdida diaria máxima `<= 1.5%` (configurada: `1.5%`).
 - `stoploss` debe coincidir con `risk.stop_loss_pct` (configurado: `-2.5%`).
 - `minimal_roi` vacío: el take-profit se gestiona en la estrategia.
+- Filtro de régimen configurado: sesión `12–20 UTC` de lunes a viernes,
+  liquidez/volatilidad razonables y `ADX14(1h)` entre `10` y `25` (evita
+  tendencias demasiado débiles y también las sobrecalentadas).
 - Sin apalancamiento, sin cortos y sin promediar pérdidas.
 
 Comprobación rápida:
@@ -199,12 +202,14 @@ Se requiere simultáneamente:
 - `RSI14` entre `50` y `68` (impulso sano, sin sobrecompra extrema).
 - Volumen de la vela por encima de su media de 20 y distinto de cero.
 - Precio no extendido: `close <= EMA20 + 2 * ATR14`.
+- Contexto de régimen (1h): horario `12–20 UTC` sin fines de semana,
+  liquidez y volatilidad dentro de rango y `10 <= ADX14 <= 25`.
 
 ### Salida
 
 - **Stop-loss duro:** `2.5%` (configurable).
 - **Take-profit:** `2R` (`5%` con el stop actual).
-- **Trailing:** se activa a `1.5R` de beneficio y sigue a `1.5 * ATR14`.
+- **Trailing:** se activa a `1.5R` de beneficio y sigue a `0.75 * ATR14`.
 - **Deterioro de tendencia:** `EMA50(4h) < EMA200(4h)` o `20` cierres
   consecutivos de 1h por debajo de `EMA50(1h)`.
 - **Protecciones de Freqtrade:** `StoplossGuard` (3 stops en 1440 minutos,
@@ -280,28 +285,36 @@ extrapolado métricas.
 
 | Ejecución | Período efectivo | Trades | Ganadoras | Acierto | Rentabilidad | Profit factor | Drawdown máx. | Comisiones |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| BTC + ETH | 2023-10-20 → 2026-10-22 | 125 | 53 | 42.40% | **+5.47%** | 1.104 | 7.38% | 7.77 USDT |
-| BTC solo | 2023-10-20 → 2026-10-22 | 82 | 33 | 40.24% | **+1.25%** | 1.038 | 5.70% | 5.04 USDT |
-| ETH solo | 2023-10-26 → 2026-10-07 | 77 | 33 | 42.86% | **+1.82%** | 1.056 | 8.34% | 4.57 USDT |
+| BTC + ETH | 2023-10-12 → 2026-11-01 | 53 | 25 | 47.17% | **+10.68%** | 1.572 | 3.44% | 3.30 USDT |
+| BTC solo | 2023-10-12 → 2026-11-01 | 32 | 12 | 37.50% | **+0.65%** | 1.055 | 3.60% | 1.92 USDT |
+| ETH solo | 2023-10-12 → 2026-11-01 | 31 | 17 | 54.84% | **+10.53%** | 2.039 | 3.19% | 1.93 USDT |
 
 En la ejecución conjunta, el desglose por par fue:
 
 | Par | Trades | Neto | Acierto | Drawdown |
 |---|---:|---:|---:|---:|
-| BTC/USDT | 76 | -0.98 USDT | 39.5% | 6.5% |
-| ETH/USDT | 49 | +6.45 USDT | 46.9% | 4.5% |
+| BTC/USDT | 30 | -0.40 USDT | 36.7% | 4.1% |
+| ETH/USDT | 23 | +11.08 USDT | 60.9% | 0.8% |
 
 #### Subperíodos
 
 | Período | Trades | Acierto | Rentabilidad | Profit factor | Drawdown máx. | Comisiones |
 |---|---:|---:|---:|---:|---:|---:|
-| 2024 | 47 | 40.43% | **+0.15%** | 1.008 | 7.34% | 2.80 USDT |
-| 2025 | 37 | 43.24% | **+2.92%** | 1.203 | 3.30% | 2.23 USDT |
-| 2026 (ene–oct) | 27 | 37.04% | **-0.75%** | 0.937 | 4.74% | 1.60 USDT |
+| 2024 | 18 | 50.00% | **+3.23%** | 1.494 | 3.42% | 1.07 USDT |
+| 2025 | 18 | 44.44% | **+1.75%** | 1.282 | 1.80% | 1.07 USDT |
+| 2026 (ene–oct) | 12 | 41.67% | **+3.65%** | 2.004 | 1.59% | 0.73 USDT |
 
-Lectura honesta: el sistema es de **expectativa positiva pequeña** en el
-período completo, con resultados modestos, un 2026 ligeramente negativo y una
-muestra corta. No es una estrategia validada para dinero real.
+Lectura honesta: mejora el resultado histórico y reduce el drawdown frente a la
+configuración anterior, con los tres subperíodos positivos, pero la muestra es
+corta (53 trades), la ganancia depende casi por completo de ETH/USDT y BTC/USDT
+queda ligeramente negativo. Los umbrales se eligieron tras analizar estos
+mismos datos, así que existe riesgo de overfitting. No es una estrategia
+validada para dinero real.
+
+La configuración actual viene de comparar variantes sobre el mismo período y
+descartar las que no eran consistentes en los dos semestres del histórico
+(`2023-09 → 2025-05` y `2025-05 → 2026-11`). Aun así, hace falta
+walk-forward/out-of-sample antes de considerarla madura.
 
 ### Resultados guardados
 
@@ -415,25 +428,43 @@ pensado para una sola persona en la misma máquina.
 ### Qué permite hacer
 
 - **Panel**: estado del proceso, decisión operativa, riesgo diario, equity,
-  posiciones y avisos del entorno.
-- **Mercado**: checklist de condiciones por par, RSI, ADX, liquidez,
-  volatilidad, serie de cierres y origen de los datos (en vivo o feather).
-- **Operaciones**: posiciones abiertas e historial leído en modo sólo lectura
-  desde `user_data/tradesv3.dryrun.sqlite`.
-- **Configuración**: edición de `strategy`, `risk`, `regime` y
-  `notifications`, más la lista de pares. Al guardar se validan los límites y se
-  recalculan `stoploss`, `dry_run_wallet`, `max_open_trades`, `timeframe`,
-  `minimal_roi` y `exchange.pair_whitelist`. Se escribe de forma atómica y se
-  conserva un `.bak`.
+  curva de equity/PnL acumulado, profit factor, drawdown máximo, mejores y
+  peores operaciones, posiciones y avisos del entorno. Incluye una guía de
+  primeros pasos cuando todavía no hay datos ni operaciones.
+- **Mercado**: checklist de condiciones por par, RSI, ADX (mínimo y máximo),
+  liquidez, volatilidad, serie de cierres y origen de los datos (en vivo o
+  feather).
+- **Operaciones**: posiciones abiertas e historial (hasta 50 cierres) leído en
+  modo sólo lectura desde `user_data/tradesv3.dryrun.sqlite`, con búsqueda por
+  texto y filtro por par.
+- **Configuración**: edición de `strategy`, `risk`, `regime` (incluido
+  `max_adx`) y `notifications`, más la lista de pares. Al guardar se validan los
+  límites y se recalculan `stoploss`, `dry_run_wallet`, `max_open_trades`,
+  `timeframe`, `minimal_roi` y `exchange.pair_whitelist`. Se escribe de forma
+  atómica y se conserva un `.bak`. La interfaz marca los cambios sin guardar,
+  pide confirmación al salir si hay ediciones pendientes y no las pisa cuando
+  llega una actualización en vivo.
 - **Conexiones**: tokens de Telegram y URL de webhook en
   `user_data/secrets.env` (ignorado por git). La interfaz sólo muestra pistas
   enmascaradas y permite enviar un mensaje de prueba. **Nunca** se guardan
   secretos en `config.json`.
 - **Datos y backtest**: descarga OHLCV, backtest, asesor y preflight como
-  procesos separados, con salida en streaming. Sólo se ejecuta una tarea a la
-  vez.
+  procesos separados, con salida en streaming, botón para copiar el comando y
+  contador de líneas. Sólo se ejecuta una tarea a la vez.
 - **Registro**: consola del bot y de las tareas, auditoría SQLite,
-  notificaciones JSONL y acciones del propio panel.
+  notificaciones JSONL y acciones del propio panel. Permite filtrar por texto,
+  ver sólo errores y conservar la posición de lectura al refrescar.
+
+### Atajos y accesibilidad
+
+- `Alt+1` … `Alt+7` cambian de sección; cada sección tiene enlace directo por
+  hash (`#operaciones`, `#configuracion`, etc.).
+- Indicador de conexión en tiempo real (`Conectando…`, `En vivo`,
+  `Reconectando…`) en la cabecera.
+- Enlace "Saltar al contenido", foco visible, modal con trampa de foco y
+  restauración, avisos con `role="status"`/`alert`, soporte de
+  `prefers-reduced-motion`, navegación con etiquetas también en móvil y
+  contraste de texto secundario mejorado.
 
 ### Comportamiento y seguridad
 
@@ -463,7 +494,7 @@ pensado para una sola persona en la misma máquina.
 
 Estado real de la entrega:
 
-- **147 pruebas pasan**.
+- **160 pruebas pasan**.
 - `ruff check . --exclude .venv`: **All checks passed**.
 - `freqtrade show-config` y `freqtrade list-strategies` validan la configuración
   y la estrategia.
@@ -507,8 +538,9 @@ activa. Sí se validó la sintaxis YAML con PyYAML:
 
 - Los resultados son de backtest, no de operación real. No garantizan
   rentabilidad futura.
-- La muestra es corta (125 trades en el período completo) y el resultado es
-  modesto; el 2026 parcial es negativo.
+- La muestra es corta (53 trades en el período completo). El resultado es
+  positivo en los tres subperíodos, pero depende de ETH/USDT y BTC/USDT queda
+  ligeramente negativo.
 - La configuración final se eligió tras un análisis de sensibilidad. Ese
   análisis puede introducir overfitting; antes de operar en real haría falta
   walk-forward, out-of-sample y validación con costes reales de ejecución.

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import shutil
+import sqlite3
 
 import pytest
 
@@ -113,3 +115,34 @@ def test_log_paths_are_known_targets(app: AppState) -> None:
     assert app.log_file_path("bot") is not None
     assert app.log_file_path("notifications") is not None
     assert app.log_file_path("unknown") is None
+
+
+def test_trades_are_read_inside_repo_root(app: AppState, tmp_path) -> None:
+    db = tmp_path / "user_data" / "tradesv3.dryrun.sqlite"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(db)
+    connection.execute(
+        """CREATE TABLE trades (
+            id INTEGER PRIMARY KEY, pair TEXT, is_open INTEGER,
+            open_date TEXT, close_date TEXT, open_rate REAL, close_rate REAL,
+            amount REAL, stake_amount REAL, close_profit_abs REAL,
+            close_profit REAL, exit_reason TEXT, fee_open_cost REAL,
+            fee_close_cost REAL, leverage REAL
+        )"""
+    )
+    connection.execute(
+        "INSERT INTO trades VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            1, "BTC/USDT", 0, "2026-09-01T00:00:00+00:00",
+            "2026-09-02T00:00:00+00:00", 100.0, 101.0, 0.5, 50.0, 5.0,
+            0.1, "take_profit", 0.05, 0.05, 1.0,
+        ),
+    )
+    connection.commit()
+    connection.close()
+
+    payload = app.status_payload()
+    assert payload["trades"]["available"] is True
+    assert payload["trades"]["summary"]["closed"] == 1
+    assert payload["trades"]["equity_curve"][-1]["equity"] == pytest.approx(105.0)
+    json.dumps(payload)

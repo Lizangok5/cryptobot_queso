@@ -86,7 +86,7 @@ const FIELD_ORDER = {
     'session_start_hour_utc', 'session_end_hour_utc',
     'liquidity_ma_period', 'min_liquidity_ratio',
     'volatility_ma_period', 'max_volatility_ratio',
-    'adx_period', 'min_adx',
+    'adx_period', 'min_adx', 'max_adx',
   ],
   notifications: [
     'enabled', 'console', 'telegram_enabled',
@@ -141,7 +141,8 @@ const FIELD_META = {
     volatility_ma_period: { label: 'Media larga de volatilidad', min: 1 },
     max_volatility_ratio: { label: 'Volatilidad máxima', step: 0.05, min: 0.1, max: 10 },
     adx_period: { label: 'Período ADX', min: 1 },
-    min_adx: { label: 'ADX mínimo', step: 0.5, min: 0, max: 100 },
+    min_adx: { label: 'ADX mínimo', step: 0.5, min: 0, max: 100, help: 'Fuerza mínima de tendencia para habilitar entradas.' },
+    max_adx: { label: 'ADX máximo', step: 0.5, min: 0, max: 100, help: 'Techo de fuerza de tendencia; 0 lo desactiva. Si está activo debe ser mayor que el mínimo.' },
   },
   notifications: {
     enabled: { label: 'Notificaciones activas' },
@@ -170,11 +171,18 @@ const S = {
   jobStartedAt: null,
   config: null,
   configNotice: '',
+  configDirty: false,
   logSource: 'bot',
   logFilter: '',
+  logErrorsOnly: false,
   autoScroll: true,
   jobTimerange: '',
+  streamState: 'connecting',
+  lastPayloadAt: null,
+  tradeQuery: '',
+  tradePair: '',
   modalResolve: null,
+  modalReturnFocus: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -188,9 +196,21 @@ document.addEventListener('DOMContentLoaded', () => {
   bindHeader();
   bindViewEvents();
   bindModal();
+  bindShortcuts();
   updateClock();
   window.setInterval(updateClock, 1000);
-  loadStatus().then(connectStream);
+  window.addEventListener('beforeunload', (event) => {
+    if (!S.configDirty) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  loadStatus().then(async () => {
+    const initial = window.location.hash.replace(/^#/, '');
+    if (TABS[initial] && initial !== S.tab) {
+      await switchTab(initial, { skipConfirm: true });
+    }
+    connectStream();
+  });
 });
 
 function bindNavigation() {
@@ -204,6 +224,17 @@ function bindHeader() {
   $('#btn-stop').addEventListener('click', stopBot);
 }
 
+function bindShortcuts() {
+  document.addEventListener('keydown', (event) => {
+    if (!event.altKey || event.ctrlKey || event.metaKey) return;
+    const tabs = Object.keys(TABS);
+    const index = Number(event.key) - 1;
+    if (!Number.isInteger(index) || index < 0 || index >= tabs.length) return;
+    event.preventDefault();
+    switchTab(tabs[index]);
+  });
+}
+
 function bindModal() {
   $('#modal-cancel').addEventListener('click', () => closeModal(false));
   $('#modal-confirm').addEventListener('click', () => closeModal(true));
@@ -211,8 +242,25 @@ function bindModal() {
     if (event.target.id === 'modal') closeModal(false);
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !$('#modal').classList.contains('hidden')) {
+    const modal = $('#modal');
+    if (modal.classList.contains('hidden')) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
       closeModal(false);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = Array.from(modal.querySelectorAll('button, [href], input, select, textarea'))
+      .filter((node) => !node.disabled && !node.classList.contains('hidden'));
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
     }
   });
 }
@@ -221,21 +269,38 @@ function bindViewEvents() {
   view().addEventListener('click', onViewClick);
   view().addEventListener('submit', onViewSubmit);
   view().addEventListener('input', (event) => {
-    if (event.target.matches('[data-job-timerange]')) {
-      S.jobTimerange = event.target.value;
+    const target = event.target;
+    if (target.matches('[data-job-timerange]')) {
+      S.jobTimerange = target.value;
     }
-    if (event.target.id === 'log-filter') {
-      S.logFilter = event.target.value;
+    if (target.id === 'log-filter') {
+      S.logFilter = target.value;
       updateLogConsole();
     }
+    if (target.id === 'trade-filter') {
+      S.tradeQuery = target.value;
+      applyTradeFilters();
+    }
+    if (target.closest && target.closest('#config-form')) markConfigDirty();
   });
   view().addEventListener('change', (event) => {
-    if (event.target.id === 'analysis-interval') {
-      setAnalysisInterval(Number(event.target.value));
+    const target = event.target;
+    if (target.id === 'analysis-interval') {
+      setAnalysisInterval(Number(target.value));
     }
-    if (event.target.id === 'log-autoscroll') {
-      S.autoScroll = event.target.checked;
+    if (target.id === 'log-autoscroll') {
+      S.autoScroll = target.checked;
+      if (S.autoScroll) updateLogConsole();
     }
+    if (target.id === 'log-errors-only') {
+      S.logErrorsOnly = target.checked;
+      updateLogConsole();
+    }
+    if (target.id === 'trade-pair-filter') {
+      S.tradePair = target.value;
+      applyTradeFilters();
+    }
+    if (target.closest && target.closest('#config-form')) markConfigDirty();
   });
 }
 
@@ -263,11 +328,14 @@ function connectStream() {
     window.clearTimeout(S.streamRetry);
     S.streamRetry = null;
   }
+  setStreamState('connecting');
   const url = `/api/stream?bot_seq=${S.botCursor}&job_seq=${S.jobCursor}`;
   const source = new EventSource(url);
   S.stream = source;
+  source.onopen = () => setStreamState('live');
   source.onmessage = (event) => {
     try {
+      setStreamState('live');
       applyPayload(JSON.parse(event.data));
     } catch (error) {
       console.error('Payload SSE inválido', error);
@@ -276,6 +344,7 @@ function connectStream() {
   source.onerror = () => {
     source.close();
     if (S.stream === source) S.stream = null;
+    setStreamState('reconnecting');
     if (!S.streamRetry) {
       S.streamRetry = window.setTimeout(() => {
         S.streamRetry = null;
@@ -285,8 +354,28 @@ function connectStream() {
   };
 }
 
+function setStreamState(state) {
+  S.streamState = state;
+  const pill = document.getElementById('stream-pill');
+  const text = document.getElementById('stream-text');
+  if (!pill || !text) return;
+  pill.classList.remove('connecting', 'live', 'reconnecting');
+  pill.classList.add(state);
+  if (state === 'live') {
+    text.textContent = 'En vivo';
+    pill.title = 'Conexión en tiempo real activa';
+  } else if (state === 'reconnecting') {
+    text.textContent = 'Reconectando…';
+    pill.title = 'Se perdió la conexión en tiempo real; reintentando cada 3 s';
+  } else {
+    text.textContent = 'Conectando…';
+    pill.title = 'Estableciendo conexión en tiempo real con el panel';
+  }
+}
+
 function applyPayload(payload) {
   if (!payload || !payload.status) return;
+  S.lastPayloadAt = Date.now();
   const started = payload.status.jobs ? payload.status.jobs.started_at : null;
   if (S.jobStartedAt && started && started !== S.jobStartedAt) {
     S.jobLogs = [];
@@ -397,6 +486,10 @@ async function onViewClick(event) {
     switchTab(target.dataset.tab);
     return;
   }
+  if (actionName === 'start-bot') {
+    await startBot();
+    return;
+  }
   if (actionName === 'refresh-analysis') {
     await action('/api/analysis/refresh', {}, { toast: 'Análisis solicitado.' });
     return;
@@ -405,10 +498,15 @@ async function onViewClick(event) {
     setAnalysisInterval(Number(target.dataset.value));
     return;
   }
+  if (actionName === 'copy') {
+    await copyText(target.dataset.copy || '');
+    return;
+  }
   if (actionName === 'reload-config') {
     try {
       S.config = await api('/api/config');
       S.configNotice = 'Configuración recargada desde disco.';
+      S.configDirty = false;
       renderView(true);
       toast('Configuración recargada desde disco.', 'ok');
     } catch (error) {
@@ -457,11 +555,29 @@ async function onViewSubmit(event) {
 /* --------------------------------------------------------------------------
    Navegación
    -------------------------------------------------------------------------- */
-async function switchTab(tab) {
+async function switchTab(tab, options = {}) {
   if (!TABS[tab]) return;
+  if (
+    !options.skipConfirm &&
+    S.tab === 'configuracion' &&
+    S.configDirty &&
+    tab !== 'configuracion'
+  ) {
+    const leave = await confirmAction({
+      title: 'Descartar cambios sin guardar',
+      message: 'Hay cambios en la configuración que todavía no guardaste. Si salís de esta sección se perderán.',
+      confirmLabel: 'Descartar y salir',
+      danger: true,
+    });
+    if (!leave) return;
+    S.configDirty = false;
+  }
   S.tab = tab;
   document.querySelectorAll('.nav-item').forEach((button) => {
-    button.classList.toggle('active', button.dataset.tab === tab);
+    const active = button.dataset.tab === tab;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
   });
   $('#page-title').textContent = TABS[tab].title;
   $('#page-subtitle').textContent = TABS[tab].subtitle;
@@ -470,6 +586,12 @@ async function switchTab(tab) {
     if (tab === 'conexiones') await ensureConfig(false);
   } catch (error) {
     toast(error.message, 'err', 'No se pudo cargar la configuración');
+  }
+  const hash = tab === 'panel' ? '' : `#${tab}`;
+  try {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+  } catch (error) {
+    /* replaceState puede fallar en algunos contextos embebidos */
   }
   renderView(true);
 }
@@ -515,6 +637,7 @@ function renderHeader() {
       ? 'Corregí la configuración antes de arrancar'
       : 'Iniciar el bot en dry-run';
 
+  document.title = bot.running ? '● CryptoBot · En ejecución' : 'CryptoBot · Panel de control';
   $('#version-label').textContent = status.app ? status.app.version : '—';
 }
 
@@ -564,7 +687,10 @@ function renderView(force) {
     view().contains(active) &&
     ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName);
   if (!force && editing) return;
+  if (!force && S.tab === 'configuracion' && S.configDirty) return;
 
+  const previousConsole = document.getElementById('log-console');
+  const previousConsoleScroll = previousConsole ? previousConsole.scrollTop : null;
   const renderer = RENDERERS[S.tab] || renderPanel;
   try {
     view().innerHTML = renderer(S.status);
@@ -574,12 +700,14 @@ function renderView(force) {
     return;
   }
   S.renderedTab = S.tab;
-  postRender();
+  postRender(previousConsoleScroll);
 }
 
-function postRender() {
-  if (S.tab === 'registro') updateLogConsole();
+function postRender(previousLogScroll) {
+  if (S.tab === 'registro') updateLogConsole(previousLogScroll);
   if (S.tab === 'datos') updateJobConsole();
+  if (S.tab === 'operaciones') applyTradeFilters();
+  if (S.tab === 'configuracion') updateConfigDirtyUi();
   const dot = $('#nav-market-dot');
   const decision = S.status && S.status.analysis ? S.status.analysis.decision : null;
   if (dot) dot.classList.toggle('hidden', !(decision && decision.action === 'operar'));
@@ -594,8 +722,11 @@ function renderPanel(status) {
   const summary = trades.summary || {};
   const risk = analysis.risk || null;
   const config = status.config || {};
+  const onboarding = !trades.available && !(status.bot && status.bot.running);
 
   return `
+    ${onboarding ? renderOnboarding(status) : ''}
+
     <div class="grid grid-3">
       ${renderBotCard(status)}
       ${renderDecisionCard(analysis)}
@@ -646,16 +777,94 @@ function renderPanel(status) {
       </section>
     </div>
 
+    <div class="grid grid-2">
+      ${renderEquityCard(trades)}
+      <section class="card">
+        <div class="card-head">
+          <div><div class="card-title">Últimas operaciones cerradas</div><div class="card-sub">Leídas en modo sólo lectura desde Freqtrade.</div></div>
+          <button class="btn small ghost" data-action="open-tab" data-tab="operaciones">Historial</button>
+        </div>
+        <div class="card-body">
+          ${renderClosedTable(trades.recent || [], 7)}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderOnboarding(status) {
+  const config = status.config || {};
+  const environment = status.environment || {};
+  const data = status.data || [];
+  const backtests = status.backtests || [];
+  const steps = [
+    {
+      done: Boolean(environment.freqtrade && environment.pandas && environment.talib),
+      title: 'Entorno listo',
+      desc: environment.freqtrade && environment.pandas && environment.talib
+        ? 'Freqtrade, pandas y TA-Lib disponibles.'
+        : 'Verificá Python, Freqtrade y TA-Lib antes de ejecutar tareas.',
+      action: `<button class="btn small ghost" data-action="start-job" data-kind="preflight">Verificar</button>`,
+    },
+    {
+      done: !config.error,
+      title: 'Configuración validada',
+      desc: 'Riesgo, régimen y salvaguardas dry-run.',
+      action: `<button class="btn small ghost" data-action="open-tab" data-tab="configuracion">Revisar</button>`,
+    },
+    {
+      done: data.length > 0,
+      title: 'Datos históricos',
+      desc: data.length ? `${data.length} archivo(s) feather disponibles.` : 'Descargá velas 1h y 4h para backtest y análisis local.',
+      action: `<button class="btn small ghost" data-action="open-tab" data-tab="datos">Datos</button>`,
+    },
+    {
+      done: backtests.length > 0,
+      title: 'Primer backtest',
+      desc: backtests.length ? `${backtests.length} resultado(s) guardados.` : 'Validá la estrategia antes de operar.',
+      action: `<button class="btn small ghost" data-action="open-tab" data-tab="datos">Backtest</button>`,
+    },
+  ];
+  return `
+    <section class="card pad onboarding">
+      <div class="card-head" style="padding:0 0 12px">
+        <div><div class="card-title">Primeros pasos</div><div class="card-sub">Completá esta lista para operar en dry-run con datos y configuración verificados.</div></div>
+        <span class="badge info">${steps.filter((step) => step.done).length}/${steps.length} listos</span>
+      </div>
+      <div class="onboarding-grid">
+        ${steps.map((step, index) => `
+          <div class="onboarding-step ${step.done ? 'done' : ''}">
+            <span class="step-check">${step.done ? '✓' : index + 1}</span>
+            <div class="step-body"><strong>${escapeHtml(step.title)}</strong><span>${escapeHtml(step.desc)}</span></div>
+            ${step.action}
+          </div>`).join('')}
+      </div>
+    </section>`;
+}
+
+function renderEquityCard(trades) {
+  const summary = trades.summary || {};
+  const curve = trades.equity_curve || [];
+  const closed = Number(summary.closed || 0);
+  const initial = Number(summary.initial_capital || 0);
+  const pnl = Number(summary.net_profit || 0);
+  const pnlPct = initial > 0 ? pnl / initial : 0;
+  return `
     <section class="card">
       <div class="card-head">
-        <div><div class="card-title">Últimas operaciones cerradas</div><div class="card-sub">Leídas en modo sólo lectura desde Freqtrade.</div></div>
-        <button class="btn small ghost" data-action="open-tab" data-tab="operaciones">Historial</button>
+        <div><div class="card-title">Curva de equity simulado</div><div class="card-sub">Capital inicial y resultado acumulado de cada cierre.</div></div>
+        <span class="badge ${pnl > 0 ? 'ok' : pnl < 0 ? 'bad' : 'muted'}">${fmtSigned(pnl)} USDT · ${fmtSignedPct(pnlPct)}</span>
       </div>
       <div class="card-body">
-        ${renderClosedTable(trades.recent || [], 7)}
+        ${closed && curve.length ? equityChart(curve, initial) : `<div class="empty"><strong>Sin cierres todavía</strong><span>La curva aparecerá cuando Freqtrade cierre su primera operación.</span></div>`}
+        <div class="chart-meta">
+          <span>Inicial <strong>${fmtMoney(initial)}</strong></span>
+          <span>Actual <strong>${fmtMoney(summary.equity)}</strong></span>
+          <span>Drawdown máx. <strong>${fmtPct(summary.max_drawdown_pct, 2)}</strong></span>
+          <span>Profit factor <strong>${closed ? fmtFactor(summary.profit_factor) : '—'}</strong></span>
+        </div>
       </div>
-    </section>
-  `;
+    </section>`;
 }
 
 function renderBotCard(status) {
@@ -725,8 +934,12 @@ function renderRiskCard(risk, summary) {
     return `
       <section class="card pad">
         <div class="card-title">Riesgo del día</div>
-        <div class="card-sub">Sin datos de la base de Freqtrade.</div>
-        <div class="empty"><strong>Sin operaciones registradas</strong><span>El riesgo se lee cuando el bot crea su base dry-run.</span></div>
+        <div class="card-sub">Pérdida realizada contra el límite diario.</div>
+        <div class="empty">
+          <strong>Análisis de riesgo no disponible</strong>
+          <span>Se calcula con el analizador de mercado. Revisá los datos locales o la conexión en vivo; las operaciones siguen visibles en Operaciones.</span>
+          <button class="btn small ghost" data-action="open-tab" data-tab="mercado">Ir a Mercado</button>
+        </div>
       </section>`;
   }
   const limit = Number(risk.daily_limit || 0);
@@ -896,6 +1109,7 @@ function renderTrades(status) {
     `;
   }
   const summary = trades.summary || {};
+  const closed = Number(summary.closed || 0);
   const byPair = Object.entries(trades.by_pair || {});
   return `
     <div class="grid grid-4">
@@ -905,6 +1119,15 @@ function renderTrades(status) {
       ${statCard('PnL neto', `<span class="${summary.net_profit >= 0 ? 'profit-pos' : 'profit-neg'}">${fmtSigned(summary.net_profit)}</span> <span class="small muted">USDT</span>`, `Comisiones ${fmtMoney(summary.fees)} USDT`)}
     </div>
 
+    <div class="grid grid-4">
+      ${statCard('Profit factor', closed ? fmtFactor(summary.profit_factor) : '—', `Bruto ${fmtMoney(summary.gross_profit)} · Pérdida ${fmtMoney(summary.gross_loss)}`)}
+      ${statCard('Drawdown máximo', closed ? fmtPct(summary.max_drawdown_pct, 2) : '—', `Expectativa ${closed ? fmtSigned(summary.avg_trade) : '—'} USDT/op.`)}
+      ${statCard('Mejor operación', closed ? fmtSigned(summary.best_trade) : '—', `Media ganadora ${fmtMoney(summary.avg_win)} USDT`, closed && summary.best_trade >= 0 ? 'pos' : '')}
+      ${statCard('Peor operación', closed ? fmtSigned(summary.worst_trade) : '—', `Media perdedora ${fmtMoney(summary.avg_loss)} USDT`, closed && summary.worst_trade < 0 ? 'neg' : '')}
+    </div>
+
+    ${renderEquityCard(trades)}
+
     <section class="card">
       <div class="card-head">
         <div><div class="card-title">Posiciones abiertas</div><div class="card-sub">Gestión de stop, trailing y take-profit por la estrategia.</div></div>
@@ -913,12 +1136,12 @@ function renderTrades(status) {
       <div class="card-body">${renderOpenPositions(trades.open || [], true)}</div>
     </section>
 
-    <div class="grid grid-2">
-      <section class="card">
+    <div class="grid grid-2 align-start">
+      <section class="card history-card">
         <div class="card-head">
-          <div><div class="card-title">Historial cerrado</div><div class="card-sub">Últimas ${(trades.recent || []).length} operaciones.</div></div>
+          <div><div class="card-title">Historial cerrado</div><div class="card-sub">Últimas ${(trades.recent || []).length} operaciones, de la más reciente a la más antigua.</div></div>
         </div>
-        <div class="card-body">${renderClosedTable(trades.recent || [], 50)}</div>
+        <div class="card-body">${renderClosedTable(trades.recent || [], 50, { filterable: true })}</div>
       </section>
       <section class="card">
         <div class="card-head">
@@ -961,21 +1184,62 @@ function renderOpenPositions(open, detailed = false) {
     </tbody></table></div>`;
 }
 
-function renderClosedTable(rows, limit) {
+function renderClosedTable(rows, limit, options = {}) {
   if (!rows.length) {
     return `<div class="empty"><strong>Sin operaciones cerradas</strong><span>El historial aparecerá cuando Freqtrade cierre una operación.</span></div>`;
   }
-  return `<div class="table-wrap"><table>
+  const filterable = Boolean(options.filterable);
+  const visible = rows.slice(0, limit);
+  const pairs = Array.from(new Set(rows.map((trade) => trade.pair).filter(Boolean))).sort();
+  const activePair = pairs.includes(S.tradePair) ? S.tradePair : '';
+  const controls = filterable
+    ? `<div class="toolbar filter-bar">
+        <input class="input" id="trade-filter" type="search" placeholder="Buscar por par o motivo de salida…" value="${escapeHtml(S.tradeQuery)}" aria-label="Filtrar operaciones cerradas">
+        <select class="input" id="trade-pair-filter" aria-label="Filtrar por par">
+          <option value="">Todos los pares</option>
+          ${pairs.map((pair) => `<option value="${escapeHtml(pair)}" ${pair === activePair ? 'selected' : ''}>${escapeHtml(pair)}</option>`).join('')}
+        </select>
+        <span class="note" id="trade-filter-count">${visible.length} de ${rows.length}</span>
+      </div>`
+    : '';
+  return `${controls}<div class="table-wrap" id="trade-history-table"><table>
     <thead><tr><th>Par</th><th>Cierre</th><th>Motivo</th><th class="num">PnL</th><th class="num">%</th></tr></thead>
-    <tbody>${rows.slice(0, limit).map((trade) => `
-      <tr>
+    <tbody>${visible.map((trade) => `
+      <tr ${filterable ? `data-trade-row data-pair="${escapeHtml(trade.pair || '')}" data-search="${escapeHtml(`${trade.pair || ''} ${trade.exit_reason || ''}`.toLowerCase())}"` : ''}>
         <td><strong>${escapeHtml(trade.pair)}</strong></td>
         <td class="nowrap">${fmtDateTime(trade.close_date)}</td>
         <td>${escapeHtml(trade.exit_reason || '—')}</td>
         <td class="num ${trade.profit_abs >= 0 ? 'profit-pos' : 'profit-neg'}">${fmtSigned(trade.profit_abs)}</td>
         <td class="num ${trade.profit_abs >= 0 ? 'profit-pos' : 'profit-neg'}">${fmtPct(trade.profit_ratio, 2)}</td>
       </tr>`).join('')}
-    </tbody></table></div>`;
+    </tbody></table></div>${filterable ? `<div class="empty hidden" id="trade-filter-empty"><strong>Sin coincidencias</strong><span>Probá con otro par o texto de búsqueda.</span></div>` : ''}`;
+}
+
+function applyTradeFilters() {
+  const rows = Array.from(view().querySelectorAll('[data-trade-row]'));
+  if (!rows.length) return;
+  const pairSelect = document.getElementById('trade-pair-filter');
+  const available = Array.from(new Set(rows.map((row) => row.dataset.pair)));
+  if (S.tradePair && !available.includes(S.tradePair)) {
+    S.tradePair = '';
+    if (pairSelect) pairSelect.value = '';
+  }
+  const query = (S.tradeQuery || '').trim().toLowerCase();
+  const pair = S.tradePair || '';
+  let shown = 0;
+  rows.forEach((row) => {
+    const matchesPair = !pair || row.dataset.pair === pair;
+    const matchesQuery = !query || (row.dataset.search || '').includes(query);
+    const visible = matchesPair && matchesQuery;
+    row.classList.toggle('hidden', !visible);
+    if (visible) shown += 1;
+  });
+  const count = document.getElementById('trade-filter-count');
+  if (count) count.textContent = `${shown} de ${rows.length}`;
+  const empty = document.getElementById('trade-filter-empty');
+  if (empty) empty.classList.toggle('hidden', shown !== 0);
+  const wrap = document.getElementById('trade-history-table');
+  if (wrap) wrap.classList.toggle('hidden', shown === 0);
 }
 
 /* --------------------------------------------------------------------------
@@ -1029,7 +1293,8 @@ function renderConfig() {
         ${Object.keys(SECTION_INFO).map((section) => renderConfigSection(section, sections[section] || {})).join('')}
       </div>
 
-      <div class="toolbar" style="margin-top:16px;position:sticky;bottom:12px;z-index:5;background:rgba(13,19,27,0.94);backdrop-filter:blur(8px)">
+      <div class="toolbar config-savebar" style="margin-top:16px;position:sticky;bottom:12px;z-index:5">
+        <span class="badge warn hidden" id="config-dirty-badge">Cambios sin guardar</span>
         <div class="note grow">Los cambios se validan con el guardián de seguridad antes de escribir el JSON. Si el bot está activo, reinicialo para aplicarlos.</div>
         <button type="button" class="btn ghost" data-action="reload-config">Descartar y recargar</button>
         <button type="submit" class="btn primary">Guardar configuración</button>
@@ -1114,6 +1379,17 @@ function renderConfigField(section, name, value) {
     </div>`;
 }
 
+function markConfigDirty() {
+  if (S.configDirty) return;
+  S.configDirty = true;
+  updateConfigDirtyUi();
+}
+
+function updateConfigDirtyUi() {
+  const badge = document.getElementById('config-dirty-badge');
+  if (badge) badge.classList.toggle('hidden', !S.configDirty);
+}
+
 async function saveConfig(form) {
   const errorBox = document.getElementById('config-error');
   if (errorBox) {
@@ -1158,6 +1434,7 @@ async function saveConfig(form) {
     });
     S.config = result.config;
     S.configNotice = result.message;
+    S.configDirty = false;
     toast(result.message, 'ok', 'Configuración guardada');
     renderView(true);
   } catch (error) {
@@ -1415,14 +1692,17 @@ function renderData(status) {
       <div class="card-head">
         <div>
           <div class="card-title">Tarea actual</div>
-          <div class="card-sub">${jobs.active ? `${escapeHtml(jobs.label || jobs.kind)} en ejecución` : jobs.kind ? `Última: ${escapeHtml(jobs.label || jobs.kind)}` : 'Sin tareas ejecutadas en esta sesión.'}</div>
+          <div class="card-sub">${jobs.active ? `${escapeHtml(jobs.label || jobs.kind)} en ejecución · desde ${fmtTime(jobs.started_at)}` : jobs.kind ? `Última: ${escapeHtml(jobs.label || jobs.kind)} · ${fmtDateTime(jobs.finished_at || jobs.started_at)}` : 'Sin tareas ejecutadas en esta sesión.'}</div>
         </div>
         <div class="card-actions">
           ${jobs.active ? `<span class="badge warn">EN EJECUCIÓN</span><button class="btn small danger-ghost" data-action="stop-job">Cancelar</button>` : jobs.kind ? `<span class="badge ${jobs.exit_code === 0 ? 'ok' : 'bad'}">SALIDA ${escapeHtml(String(jobs.exit_code ?? '—'))}</span>` : ''}
         </div>
       </div>
       <div class="card-body">
-        ${jobs.command && jobs.command.length ? `<div class="note mono small" style="margin-bottom:8px;word-break:break-all">${escapeHtml(jobs.command.join(' '))}</div>` : ''}
+        ${jobs.command && jobs.command.length ? `<div class="command-line">
+          <code class="mono small">${escapeHtml(jobs.command.join(' '))}</code>
+          <button type="button" class="btn small ghost" data-action="copy" data-copy="${escapeHtml(jobs.command.join(' '))}">Copiar</button>
+        </div>` : ''}
         <pre class="log-console sm" id="job-console">Sin actividad.</pre>
       </div>
     </section>
@@ -1500,7 +1780,10 @@ function renderLogs(status) {
         ${logSourceButton('activity', 'Actividad')}
       </div>
       <div class="spacer"></div>
-      <input class="input" id="log-filter" type="text" placeholder="Filtrar líneas…" value="${escapeHtml(S.logFilter)}" style="max-width:220px">
+      <input class="input" id="log-filter" type="search" placeholder="Filtrar líneas…" value="${escapeHtml(S.logFilter)}" style="max-width:220px" aria-label="Filtrar registro">
+      <label class="note" style="display:flex;align-items:center;gap:6px;cursor:pointer">
+        <input id="log-errors-only" type="checkbox" ${S.logErrorsOnly ? 'checked' : ''}> Sólo errores
+      </label>
       <label class="note" style="display:flex;align-items:center;gap:6px;cursor:pointer">
         <input id="log-autoscroll" type="checkbox" ${S.autoScroll ? 'checked' : ''}> Auto-scroll
       </label>
@@ -1513,6 +1796,7 @@ function renderLogs(status) {
           <div class="card-sub">${S.logSource === 'bot' ? `PID ${escapeHtml(String(bot.pid ?? '—'))} · ${bot.running ? 'en ejecución' : 'detenido'} · ${escapeHtml(shortPath(bot.log_path || ''))}` : S.logSource === 'jobs' ? 'Salida combinada de descargas, backtests y diagnósticos.' : 'Auditoría SQLite, notificaciones JSONL y acciones del panel.'}</div>
         </div>
         <div class="card-actions">
+          <span class="note" id="log-count" style="align-self:center"></span>
           <a class="btn small ghost" href="/api/logs/download?target=bot">Descargar bot</a>
           <a class="btn small ghost" href="/api/logs/download?target=freqtrade">Freqtrade</a>
           <a class="btn small ghost" href="/api/logs/download?target=notifications">Notificaciones</a>
@@ -1556,7 +1840,7 @@ function logSourceButton(source, label) {
   return `<button type="button" class="seg-btn ${S.logSource === source ? 'active' : ''}" data-action="log-source" data-value="${source}">${label}</button>`;
 }
 
-function updateLogConsole() {
+function updateLogConsole(preserveScroll = null) {
   const pre = document.getElementById('log-console');
   if (!pre) return;
   let text = '';
@@ -1567,19 +1851,27 @@ function updateLogConsole() {
   } else {
     text = activityLogText();
   }
+  let lines = text ? text.split('\n') : [];
   if (S.logFilter) {
     const needle = S.logFilter.toLowerCase();
-    text = text.split('\n').filter((line) => line.toLowerCase().includes(needle)).join('\n');
+    lines = lines.filter((line) => line.toLowerCase().includes(needle));
   }
-  pre.textContent = text.trim() || 'Sin registros todavía.';
+  if (S.logErrorsOnly) {
+    lines = lines.filter((line) => /error|fatal|exception|traceback|failed|cr[ií]tico|rechaz/i.test(line));
+  }
+  const output = lines.join('\n').trim();
+  pre.textContent = output || 'Sin registros todavía.';
+  const count = document.getElementById('log-count');
+  if (count) count.textContent = output ? `${lines.length} línea${lines.length === 1 ? '' : 's'}` : '0 líneas';
   if (S.autoScroll) pre.scrollTop = pre.scrollHeight;
+  else if (typeof preserveScroll === 'number') pre.scrollTop = preserveScroll;
 }
 
 function updateJobConsole() {
   const pre = document.getElementById('job-console');
   if (!pre) return;
-  const text = S.jobLogs.map((line) => line.text).join('\n');
-  pre.textContent = text.trim() || 'Sin actividad.';
+  const text = S.jobLogs.map((line) => line.text).join('\n').trim() || 'Sin actividad.';
+  if (pre.textContent !== text) pre.textContent = text;
   pre.scrollTop = pre.scrollHeight;
 }
 
@@ -1725,6 +2017,54 @@ function sparkline(values) {
   </svg>`;
 }
 
+function equityChart(curve, initialCapital) {
+  const initial = Number(initialCapital) || 0;
+  const points = [
+    { equity: initial },
+    ...curve.map((point) => ({ ...point, equity: Number(point.equity) || 0 })),
+  ];
+  if (points.length < 2) {
+    return `<div class="empty"><strong>Serie insuficiente</strong><span>Hace falta al menos un cierre para dibujar la curva.</span></div>`;
+  }
+  const values = points.map((point) => point.equity);
+  const width = 640;
+  const height = 190;
+  const padX = 12;
+  const padTop = 16;
+  const padBottom = 14;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const coords = values.map((value, index) => {
+    const x = padX + (index * (width - padX * 2)) / (values.length - 1);
+    const y = padTop + (1 - (value - min) / span) * (height - padTop - padBottom);
+    return [x, y];
+  });
+  const path = coords
+    .map((point, index) => `${index ? 'L' : 'M'}${point[0].toFixed(1)} ${point[1].toFixed(1)}`)
+    .join(' ');
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  const area = `${path} L ${last[0].toFixed(1)} ${height - padBottom} L ${first[0].toFixed(1)} ${height - padBottom} Z`;
+  const color = values[values.length - 1] >= values[0] ? '#34d399' : '#f87171';
+  const grid = [0, 0.25, 0.5, 0.75, 1].map((fraction) => {
+    const y = padTop + fraction * (height - padTop - padBottom);
+    return `<line x1="${padX}" y1="${y.toFixed(1)}" x2="${width - padX}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`;
+  }).join('');
+  return `<div class="equity-chart-wrap">
+    <svg class="equity-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Evolución del equity simulado desde ${fmtMoney(initial)} hasta ${fmtMoney(values[values.length - 1])} USDT en ${curve.length} cierre(s)">
+      ${grid}
+      <path d="${area}" fill="${color}" opacity="0.10"></path>
+      <path d="${path}" fill="none" stroke="${color}" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"></path>
+    </svg>
+    <div class="chart-range">
+      <span>${fmtMoney(min)}</span>
+      <span>Rango de equity (USDT) · ${fmtInt(curve.length)} cierre${curve.length === 1 ? '' : 's'}</span>
+      <span>${fmtMoney(max)}</span>
+    </div>
+  </div>`;
+}
+
 /* --------------------------------------------------------------------------
    Utilidades
    -------------------------------------------------------------------------- */
@@ -1756,6 +2096,19 @@ function fmtPct(value, digits = 2) {
   const number = Number(value);
   if (!Number.isFinite(number)) return '—';
   return `${(number * 100).toFixed(digits)}%`;
+}
+
+function fmtSignedPct(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '—';
+  return `${number > 0 ? '+' : ''}${(number * 100).toFixed(2)}%`;
+}
+
+function fmtFactor(value) {
+  if (value === null || value === undefined) return '∞';
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '—';
+  return number.toFixed(2);
 }
 
 function fmtPrice(value) {
@@ -1830,11 +2183,23 @@ function compactDetails(details) {
   if (details === null || details === undefined) return '';
   if (typeof details !== 'object') return String(details);
   try {
-    const text = JSON.stringify(details);
-    return text.length > 180 ? `${text.slice(0, 177)}…` : text;
+    const text = Object.entries(details)
+      .map(([key, value]) => `${key}: ${formatDetailValue(value)}`)
+      .join(' · ');
+    return text.length > 200 ? `${text.slice(0, 197)}…` : text;
   } catch (error) {
     return '';
   }
+}
+
+function formatDetailValue(value) {
+  if (value === null || value === undefined) return '—';
+  if (Array.isArray(value)) {
+    if (!value.length) return '—';
+    return value.map((item) => (item && typeof item === 'object' ? '{…}' : String(item))).join(', ');
+  }
+  if (typeof value === 'object') return '{…}';
+  return String(value);
 }
 
 function sourceBadgeClass(mode) {
@@ -1861,29 +2226,35 @@ function toast(message, type = 'ok', title = '') {
   if (!container) return;
   const node = document.createElement('div');
   node.className = `toast ${type === 'err' ? 'err' : type === 'info' ? 'info' : 'ok'}`;
+  node.setAttribute('role', type === 'err' ? 'alert' : 'status');
+  node.title = 'Clic para cerrar';
   const icon = type === 'err' ? '✕' : type === 'info' ? 'i' : '✓';
   node.innerHTML = `
     <span class="t-icon">${icon}</span>
     <span class="t-body">${title ? `<strong>${escapeHtml(title)}</strong>` : ''}${escapeHtml(message)}</span>`;
   container.appendChild(node);
-  window.setTimeout(() => {
+  const dismiss = () => {
     node.style.opacity = '0';
     node.style.transform = 'translateY(6px)';
     node.style.transition = 'opacity .25s, transform .25s';
     window.setTimeout(() => node.remove(), 260);
-  }, type === 'err' ? 7000 : 4500);
+  };
+  node.addEventListener('click', dismiss);
+  window.setTimeout(dismiss, type === 'err' ? 7000 : 4500);
 }
 
 function confirmAction({ title, message, confirmLabel = 'Confirmar', danger = false }) {
   return new Promise((resolve) => {
     S.modalResolve = resolve;
+    S.modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.getElementById('modal-title').textContent = title;
     document.getElementById('modal-message').textContent = message;
     const confirm = document.getElementById('modal-confirm');
     confirm.textContent = confirmLabel;
     confirm.className = `btn ${danger ? 'danger' : 'primary'}`;
     document.getElementById('modal').classList.remove('hidden');
-    confirm.focus();
+    const target = danger ? document.getElementById('modal-cancel') : confirm;
+    target.focus();
   });
 }
 
@@ -1892,10 +2263,46 @@ function closeModal(result) {
   const resolve = S.modalResolve;
   S.modalResolve = null;
   if (resolve) resolve(result);
+  const returnTo = S.modalReturnFocus;
+  S.modalReturnFocus = null;
+  if (returnTo && document.body.contains(returnTo) && typeof returnTo.focus === 'function') {
+    returnTo.focus();
+  }
 }
 
 function updateClock() {
   const clock = document.getElementById('clock');
-  if (!clock) return;
-  clock.textContent = `${new Date().toISOString().slice(11, 19)} UTC`;
+  const now = new Date();
+  if (clock) {
+    clock.textContent = `${now.toISOString().slice(11, 19)} UTC`;
+    clock.title = now.toLocaleString('es-AR');
+  }
+  const pill = document.getElementById('stream-pill');
+  if (pill && S.streamState === 'live' && S.lastPayloadAt) {
+    const age = Math.max(0, Math.round((Date.now() - S.lastPayloadAt) / 1000));
+    pill.title = `Conexión en tiempo real activa · última actualización hace ${age} s`;
+  }
+}
+
+async function copyText(text) {
+  if (!text) return;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      if (!ok) throw new Error('No se pudo copiar');
+    }
+    toast('Copiado al portapapeles.', 'ok');
+  } catch (error) {
+    toast('No se pudo copiar al portapapeles.', 'err');
+  }
 }

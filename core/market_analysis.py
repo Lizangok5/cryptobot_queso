@@ -55,6 +55,7 @@ class MarketConditionParams:
     min_liquidity_ratio: float = 0.6
     max_volatility_ratio: float = 2.0
     min_adx: float = 20.0
+    max_adx: float = 0.0
 
     def validate(self) -> None:
         if not 0 <= self.rsi_entry_min < self.rsi_entry_max <= 100:
@@ -83,6 +84,10 @@ class MarketConditionParams:
             raise MarketAnalysisError("max_volatility_ratio debe estar entre 0.1 y 10.")
         if not (0 <= self.min_adx <= 100):
             raise MarketAnalysisError("min_adx debe estar entre 0 y 100.")
+        if not (0 <= self.max_adx <= 100):
+            raise MarketAnalysisError("max_adx debe estar entre 0 y 100.")
+        if self.max_adx > 0 and self.max_adx <= self.min_adx:
+            raise MarketAnalysisError("max_adx debe ser > min_adx.")
 
 
 def params_from_settings(settings: Any) -> MarketConditionParams:
@@ -107,6 +112,7 @@ def params_from_settings(settings: Any) -> MarketConditionParams:
         min_liquidity_ratio=regime.min_liquidity_ratio,
         max_volatility_ratio=regime.max_volatility_ratio,
         min_adx=regime.min_adx,
+        max_adx=regime.max_adx,
     )
 
 
@@ -212,6 +218,8 @@ def add_market_conditions(
             result["volatility_ratio"] <= params.max_volatility_ratio
         )
         result["trend_strength_ok"] = result["adx"] >= params.min_adx
+        if params.max_adx > 0:
+            result["trend_strength_ok"] &= result["adx"] <= params.max_adx
 
     result["entry_long"] = (
         result["trend_up_4h"]

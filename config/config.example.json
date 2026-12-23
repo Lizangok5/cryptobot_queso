@@ -97,7 +97,7 @@
       "require_price_above_ema50_4h": true,
       "require_ema20_above_ema50": true,
       "take_profit_r": 2.0,
-      "trailing_atr_mult": 1.5,
+      "trailing_atr_mult": 0.75,
       "trailing_activation_r": 1.5,
       "startup_candle_count": 1000
     },
@@ -125,7 +125,8 @@
       "volatility_ma_period": 168,
       "max_volatility_ratio": 2.0,
       "adx_period": 14,
-      "min_adx": 20.0
+      "min_adx": 10.0,
+      "max_adx": 25.0
     },
     "notifications": {
       "enabled": true,

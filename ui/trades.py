@@ -44,8 +44,18 @@ def read_trade_state(
             "equity": settings.risk.initial_capital,
             "initial_capital": settings.risk.initial_capital,
             "fees": 0.0,
+            "gross_profit": 0.0,
+            "gross_loss": 0.0,
+            "profit_factor": 0.0,
+            "avg_win": 0.0,
+            "avg_loss": 0.0,
+            "avg_trade": 0.0,
+            "best_trade": 0.0,
+            "worst_trade": 0.0,
+            "max_drawdown_pct": 0.0,
         },
         "by_pair": {},
+        "equity_curve": [],
         "updated_at": datetime.now(UTC).isoformat(),
     }
     if not path.exists():
@@ -84,19 +94,56 @@ def read_trade_state(
     ]
 
     profits = [trade["profit_abs"] for trade in closed_trades]
-    wins = sum(1 for profit in profits if profit > 0)
-    losses = sum(1 for profit in profits if profit < 0)
+    wins = [profit for profit in profits if profit > 0]
+    losses = [profit for profit in profits if profit < 0]
     net_profit = float(sum(profits))
+    gross_profit = float(sum(wins))
+    gross_loss = float(abs(sum(losses)))
     fees = float(sum(trade["fees"] for trade in closed_trades))
+
+    profit_factor: float | None
+    if gross_loss > 0:
+        profit_factor = gross_profit / gross_loss
+    elif gross_profit > 0:
+        profit_factor = None  # Sin pérdidas: matemáticamente infinito.
+    else:
+        profit_factor = 0.0
+
+    initial_capital = float(settings.risk.initial_capital)
+    ordered_closed = sorted(
+        closed_trades,
+        key=lambda trade: (
+            trade["close_date"] or trade["open_date"] or "",
+            trade["id"] or 0,
+        ),
+    )
+    equity = initial_capital
+    peak = equity
+    max_drawdown_pct = 0.0
+    equity_curve: list[dict[str, Any]] = []
+    for trade in ordered_closed:
+        equity += trade["profit_abs"]
+        peak = max(peak, equity)
+        if peak > 0:
+            max_drawdown_pct = max(max_drawdown_pct, (peak - equity) / peak)
+        equity_curve.append(
+            {
+                "ts": trade["close_date"],
+                "pair": trade["pair"],
+                "pnl": trade["profit_abs"],
+                "equity": equity,
+            }
+        )
 
     by_pair: dict[str, dict[str, Any]] = {}
     for trade in closed_trades:
         stats = by_pair.setdefault(
             trade["pair"],
-            {"closed": 0, "wins": 0, "net_profit": 0.0},
+            {"closed": 0, "wins": 0, "losses": 0, "net_profit": 0.0},
         )
         stats["closed"] += 1
         stats["wins"] += 1 if trade["profit_abs"] > 0 else 0
+        stats["losses"] += 1 if trade["profit_abs"] < 0 else 0
         stats["net_profit"] += trade["profit_abs"]
 
     recovered = {
@@ -107,15 +154,25 @@ def read_trade_state(
         "summary": {
             "closed": len(closed_trades),
             "open": len(open_trades),
-            "wins": wins,
-            "losses": losses,
-            "win_rate": (wins / len(closed_trades)) if closed_trades else 0.0,
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate": (len(wins) / len(closed_trades)) if closed_trades else 0.0,
             "net_profit": net_profit,
-            "equity": settings.risk.initial_capital + net_profit,
-            "initial_capital": settings.risk.initial_capital,
+            "equity": initial_capital + net_profit,
+            "initial_capital": initial_capital,
             "fees": fees,
+            "gross_profit": gross_profit,
+            "gross_loss": gross_loss,
+            "profit_factor": profit_factor,
+            "avg_win": (gross_profit / len(wins)) if wins else 0.0,
+            "avg_loss": (sum(losses) / len(losses)) if losses else 0.0,
+            "avg_trade": (net_profit / len(closed_trades)) if closed_trades else 0.0,
+            "best_trade": max(profits) if profits else 0.0,
+            "worst_trade": min(profits) if profits else 0.0,
+            "max_drawdown_pct": max_drawdown_pct,
         },
         "by_pair": by_pair,
+        "equity_curve": equity_curve,
         "updated_at": datetime.now(UTC).isoformat(),
     }
     return recovered

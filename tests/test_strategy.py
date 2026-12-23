@@ -117,6 +117,32 @@ def test_entry_requires_ema20_above_ema50(condition_frame: pd.DataFrame) -> None
     assert bool(result.loc[4, "entry_long"]) is True
 
 
+def test_context_filter_blocks_adx_outside_band(
+    condition_frame: pd.DataFrame,
+) -> None:
+    params = MarketConditionParams(
+        regime_filter_enabled=True,
+        min_adx=10.0,
+        max_adx=25.0,
+    )
+    frame = condition_frame.copy()
+    frame["adx"] = 20.0
+    frame["liquidity_ratio"] = 1.0
+    frame["volatility_ratio"] = 1.0
+    result = add_market_conditions(frame, params)
+    assert bool(result.loc[4, "trend_strength_ok"]) is True
+    assert bool(result.loc[4, "entry_long"]) is True
+
+    frame.loc[4, "adx"] = 30.0  # tendencia sobrecalentada: evitar perseguirla
+    result = add_market_conditions(frame, params)
+    assert bool(result.loc[4, "trend_strength_ok"]) is False
+    assert bool(result.loc[4, "entry_long"]) is False
+
+    frame.loc[4, "adx"] = 8.0  # tendencia demasiado débil
+    result = add_market_conditions(frame, params)
+    assert bool(result.loc[4, "trend_strength_ok"]) is False
+
+
 def test_market_conditions_do_not_look_ahead(condition_frame: pd.DataFrame) -> None:
     full = add_market_conditions(condition_frame)
     partial = add_market_conditions(condition_frame.iloc[:6])
@@ -140,6 +166,20 @@ def test_market_analysis_rejects_invalid_params(condition_frame: pd.DataFrame) -
         add_market_conditions(
             condition_frame,
             MarketConditionParams(rsi_entry_min=70, rsi_entry_max=60),
+        )
+
+
+def test_max_adx_must_be_greater_than_min_adx(
+    condition_frame: pd.DataFrame,
+) -> None:
+    with pytest.raises(MarketAnalysisError, match="max_adx"):
+        add_market_conditions(
+            condition_frame,
+            MarketConditionParams(
+                regime_filter_enabled=True,
+                min_adx=25.0,
+                max_adx=20.0,
+            ),
         )
 
 

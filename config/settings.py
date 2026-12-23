@@ -183,6 +183,7 @@ class RegimeSettings:
     max_volatility_ratio: float = 2.0
     adx_period: int = 14
     min_adx: float = 20.0
+    max_adx: float = 0.0
 
     def validate(self) -> None:
         for name, value in (
@@ -215,6 +216,10 @@ class RegimeSettings:
             )
         if not (0 <= self.min_adx <= 100):
             raise ConfigurationError("regime.min_adx debe estar entre 0 y 100.")
+        if not (0 <= self.max_adx <= 100):
+            raise ConfigurationError("regime.max_adx debe estar entre 0 y 100.")
+        if self.max_adx > 0 and self.max_adx <= self.min_adx:
+            raise ConfigurationError("regime.max_adx debe ser > regime.min_adx.")
 
 
 @dataclass(frozen=True)

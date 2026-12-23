@@ -37,7 +37,7 @@ from ui.config_editor import ConfigEditError, ConfigEditor
 from ui.jobs import JobError, JobManager
 from ui.notify_test import test_channel
 from ui.secrets import SecretsError, SecretsStore
-from ui.trades import TradeReadError, read_trade_state
+from ui.trades import TRADE_DB_RELATIVE_PATH, TradeReadError, read_trade_state
 
 
 class ActionError(RuntimeError):
@@ -235,7 +235,13 @@ class AppState:
     def status_payload(self) -> dict[str, Any]:
         settings = self.current_settings()
         trades = self._cached(
-            "trades", 2.0, lambda: read_trade_state(settings)
+            "trades",
+            2.0,
+            lambda: read_trade_state(
+                settings,
+                db_path=self.repo_root / TRADE_DB_RELATIVE_PATH,
+                recent_limit=50,
+            ),
         )
         audit = self._cached(
             "audit",

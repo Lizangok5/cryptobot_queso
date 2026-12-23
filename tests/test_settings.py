@@ -97,6 +97,19 @@ def test_four_hour_price_filter_must_be_boolean(example_config: dict) -> None:
         BotSettings.from_config(example_config)
 
 
+def test_max_adx_must_be_greater_than_min_adx(example_config: dict) -> None:
+    example_config["cryptobot"]["regime"]["min_adx"] = 25.0
+    example_config["cryptobot"]["regime"]["max_adx"] = 20.0
+    with pytest.raises(ConfigurationError, match="max_adx"):
+        BotSettings.from_config(example_config)
+
+
+def test_max_adx_outside_range_is_rejected(example_config: dict) -> None:
+    example_config["cryptobot"]["regime"]["max_adx"] = 120.0
+    with pytest.raises(ConfigurationError, match="max_adx"):
+        BotSettings.from_config(example_config)
+
+
 def test_max_open_trades_must_be_one(example_config: dict) -> None:
     example_config["max_open_trades"] = 2
     with pytest.raises(ConfigurationError, match="max_open_trades"):
